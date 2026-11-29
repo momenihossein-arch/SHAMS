@@ -1,5 +1,5 @@
 /* Service Worker شلم‌نویس — بعد از هر تغییر در فایل‌ها، عدد نسخه را بالا ببر. */
-const CACHE = 'shelem-v3';
+const CACHE = 'shelem-v4';
 
 const ASSETS = [
   './',

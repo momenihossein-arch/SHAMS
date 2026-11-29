@@ -7,6 +7,9 @@
 
 const STORAGE_KEY = 'shelem.v1';
 const TARGET = 1600;
+/** قرعه‌کشی تیم: حداقل و حداکثر تعداد نفرات */
+const RANDOM_MIN = 4;
+const RANDOM_MAX = 12;
 /** ترتیب چرخش پخش‌کننده: هر نفر → نفر سمت راستِ خودش */
 const SEATS = ['bottom', 'right', 'top', 'left'];
 const TEAM_OF = { bottom: 0, top: 0, right: 1, left: 1 };
@@ -118,7 +121,7 @@ function clone(o) {
  * ===================================================================== */
 
 function defaultState() {
-  return { version: 1, currentGame: null, history: [], lastSetup: null };
+  return { version: 1, currentGame: null, history: [], lastSetup: null, lastRandom: null };
 }
 
 function isSeatKey(s) {
@@ -187,6 +190,11 @@ function sanitizeState(raw) {
   }
   if (raw.lastSetup && Array.isArray(raw.lastSetup.teams) && raw.lastSetup.seats) {
     st.lastSetup = { teams: raw.lastSetup.teams.map((t) => ({ name: String(t?.name ?? '') })), seats: { ...raw.lastSetup.seats } };
+  }
+  if (raw.lastRandom && Array.isArray(raw.lastRandom.names)) {
+    const names = raw.lastRandom.names.slice(0, RANDOM_MAX).map((n) => String(n ?? ''));
+    const count = Math.min(RANDOM_MAX, Math.max(RANDOM_MIN, Number(raw.lastRandom.count) || RANDOM_MIN));
+    st.lastRandom = { count, names };
   }
   return st;
 }
@@ -685,6 +693,7 @@ function renderSetup() {
         <label class="team-field t1"><span>اسم تیم ۲</span><input type="text" data-team-input="1" value="${esc(pre.teams[1].name)}" autocomplete="off" maxlength="20" placeholder="مثلاً نارنجی‌ها"></label>
       </section>
       <p class="hint">اسم هر بازیکن را سر جای واقعی‌اش دور میز بنویس. روبه‌رویی‌ها هم‌تیمی‌اند.</p>
+      <button type="button" class="btn ghost random-btn" data-random>قرعه‌کشی تیم‌ها از بین چند نفر</button>
       <div class="card-table setup-table">
         ${SEATS.map(seatField).join('')}
         <div class="felt"></div>
@@ -719,7 +728,25 @@ function renderSetup() {
     startNewGame(teams, seats);
   });
   app.querySelector('[data-menu]').addEventListener('click', openMenu);
+  app.querySelector('[data-random]').addEventListener('click', () => openRandomTeams(applyDraw));
   update();
+
+  /** نتیجه‌ی قرعه‌کشی را در فیلدهای میز می‌نویسد. اسم تیم‌ها فقط اگر خالی باشند پر می‌شوند. */
+  function applyDraw(draw) {
+    const setVal = (sel, v) => {
+      const el = app.querySelector(sel);
+      if (el) el.value = v;
+    };
+    SEATS.forEach((s) => setVal(`[data-seat-input="${s}"]`, draw.seats[s]));
+    [0, 1].forEach((t) => {
+      const el = app.querySelector(`[data-team-input="${t}"]`);
+      if (el && !el.value.trim()) {
+        const [a, b] = t === 0 ? [draw.seats.bottom, draw.seats.top] : [draw.seats.right, draw.seats.left];
+        el.value = `${a} و ${b}`;
+      }
+    });
+    update();
+  }
 }
 
 function startNewGame(teams, seats, openBid = true) {
@@ -1153,6 +1180,199 @@ async function newGameNewTeams() {
   window.scrollTo(0, 0);
 }
 
+/* ---------- قرعه‌کشی تیم ---------- */
+
+/** عدد تصادفی یکنواخت در [0, n) — با crypto اگر در دسترس باشد. */
+function randInt(n) {
+  try {
+    const a = new Uint32Array(1);
+    const lim = Math.floor(0x100000000 / n) * n;
+    do crypto.getRandomValues(a);
+    while (a[0] >= lim);
+    return a[0] % n;
+  } catch (e) {
+    return Math.floor(Math.random() * n);
+  }
+}
+
+function shuffle(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = randInt(i + 1);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+/** از بین اسم‌ها ۴ نفر را تصادفی برمی‌دارد و دو به دو تیم می‌کند. */
+function drawTeams(names) {
+  const s = shuffle(names);
+  return {
+    seats: { bottom: s[0], top: s[1], right: s[2], left: s[3] },
+    out: s.slice(4),
+  };
+}
+
+function drawTableHTML(seats) {
+  const seat = (s) => `
+    <div class="seat seat-${s} t${teamOfSeat(s)}">
+      <span class="seat-team">تیم ${fa(teamOfSeat(s) + 1)}</span>
+      <span class="seat-name" data-draw-seat="${s}">${esc(seats[s])}</span>
+    </div>`;
+  return `<div class="card-table draw-table">${SEATS.map(seat).join('')}<div class="felt"></div></div>`;
+}
+
+/**
+ * مودال قرعه‌کشی: تعداد نفرات ← اسم‌ها ← نتیجه.
+ * @param {(draw:{seats:object,out:string[]}) => void} onAccept
+ */
+function openRandomTeams(onAccept) {
+  const prev = state.lastRandom || { count: RANDOM_MIN, names: [] };
+  const draft = { count: prev.count, names: prev.names.slice() };
+
+  const namesHTML = () =>
+    Array.from({ length: draft.count }, (_, i) => `
+      <label class="pool-field">
+        <span class="pool-num">${fa(i + 1)}</span>
+        <input type="text" data-pool="${i}" value="${esc(draft.names[i] || '')}" placeholder="اسم نفر ${fa(i + 1)}" autocomplete="off" enterkeyhint="next" maxlength="20">
+      </label>`).join('');
+
+  openSheet({
+    className: 'tall random-sheet',
+    html: `
+      <h2>قرعه‌کشی تیم‌ها</h2>
+      <div data-form>
+        <p class="field-label">چند نفرید؟</p>
+        <div class="count-row">
+          <button type="button" class="step-btn" data-count="1" aria-label="یک نفر بیشتر">+</button>
+          <div class="count-val" data-count-val></div>
+          <button type="button" class="step-btn" data-count="-1" aria-label="یک نفر کمتر">−</button>
+        </div>
+        <p class="field-label pool-label">اسم‌ها</p>
+        <div class="pool" data-pool-list></div>
+        <p class="stepper-err" data-pool-err hidden></p>
+        <div class="sheet-actions">
+          <button type="button" class="btn ghost" data-close>انصراف</button>
+          <button type="button" class="btn primary" data-draw disabled>قرعه‌کشی</button>
+        </div>
+      </div>
+      <div data-result hidden>
+        <div data-result-table></div>
+        <div class="bench" data-bench></div>
+        <div class="sheet-actions">
+          <button type="button" class="btn ghost" data-redraw>دوباره قرعه بکش</button>
+          <button type="button" class="btn primary" data-accept>همین خوبه</button>
+        </div>
+        <button type="button" class="btn text-danger back-link" data-back>ویرایش اسم‌ها</button>
+      </div>`,
+    onMount(sheet) {
+      const form = sheet.querySelector('[data-form]');
+      const result = sheet.querySelector('[data-result]');
+      const list = sheet.querySelector('[data-pool-list]');
+      const drawBtn = sheet.querySelector('[data-draw]');
+      const err = sheet.querySelector('[data-pool-err]');
+      let current = null;
+
+      const persist = () => {
+        state.lastRandom = { count: draft.count, names: draft.names.slice(0, RANDOM_MAX) };
+        save();
+      };
+      const validate = () => {
+        const names = draft.names.slice(0, draft.count).map((n) => (n || '').trim());
+        const filled = names.every(Boolean);
+        const dup = filled && new Set(names).size !== names.length;
+        err.hidden = !dup;
+        err.textContent = dup ? 'دو نفر نمی‌توانند اسم یکسان داشته باشند.' : '';
+        drawBtn.disabled = !filled || dup;
+        return filled && !dup ? names : null;
+      };
+      const paintCount = () => {
+        sheet.querySelector('[data-count-val]').textContent = `${fa(draft.count)} نفر`;
+        sheet.querySelector('[data-count="1"]').disabled = draft.count >= RANDOM_MAX;
+        sheet.querySelector('[data-count="-1"]').disabled = draft.count <= RANDOM_MIN;
+        list.innerHTML = namesHTML();
+        validate();
+      };
+      list.addEventListener('input', (e) => {
+        const i = e.target.dataset.pool;
+        if (i == null) return;
+        draft.names[Number(i)] = e.target.value;
+        validate();
+      });
+      list.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        const inputs = [...list.querySelectorAll('input')];
+        const next = inputs[inputs.indexOf(e.target) + 1];
+        if (next) next.focus();
+        else e.target.blur();
+      });
+      sheet.querySelectorAll('[data-count]').forEach((b) =>
+        b.addEventListener('click', () => {
+          draft.count = Math.min(RANDOM_MAX, Math.max(RANDOM_MIN, draft.count + Number(b.dataset.count)));
+          paintCount();
+          persist();
+        })
+      );
+
+      const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      const showDraw = (names) => {
+        current = drawTeams(names);
+        form.hidden = true;
+        result.hidden = false;
+        sheet.querySelector('[data-result-table]').innerHTML = drawTableHTML(current.seats);
+        const bench = sheet.querySelector('[data-bench]');
+        bench.innerHTML = current.out.length
+          ? `<span class="bench-title">این بازی بیرون:</span> ${current.out.map((n) => `<span class="bench-chip">${esc(n)}</span>`).join('')}`
+          : '';
+        const btns = result.querySelectorAll('button');
+        if (reduce) return;
+        // چند لحظه اسم‌ها روی صندلی‌ها می‌چرخند و بعد روی نتیجه می‌ایستند
+        btns.forEach((b) => (b.disabled = true));
+        const cells = [...result.querySelectorAll('[data-draw-seat]')];
+        const tableEl = result.querySelector('.draw-table');
+        tableEl.classList.add('rolling');
+        bench.style.visibility = 'hidden';
+        let ticks = 0;
+        const timer = setInterval(() => {
+          cells.forEach((c) => (c.textContent = names[randInt(names.length)]));
+          if (++ticks >= 9) {
+            clearInterval(timer);
+            cells.forEach((c) => (c.textContent = current.seats[c.dataset.drawSeat]));
+            tableEl.classList.remove('rolling');
+            bench.style.visibility = '';
+            btns.forEach((b) => (b.disabled = false));
+          }
+        }, 70);
+      };
+
+      drawBtn.addEventListener('click', () => {
+        const names = validate();
+        if (!names) return;
+        persist();
+        showDraw(names);
+      });
+      sheet.querySelector('[data-redraw]').addEventListener('click', () => {
+        const names = validate();
+        if (names) showDraw(names);
+      });
+      sheet.querySelector('[data-back]').addEventListener('click', () => {
+        result.hidden = true;
+        form.hidden = false;
+      });
+      sheet.querySelector('[data-accept]').addEventListener('click', () => {
+        const d = current;
+        closeSheet();
+        if (d) {
+          onAccept(d);
+          toast('حالا هر کس سر جای خودش بنشیند');
+        }
+      });
+      paintCount();
+    },
+  });
+}
+
 /* ---------- منو ---------- */
 
 function openMenu() {
@@ -1164,6 +1384,7 @@ function openMenu() {
       <nav class="menu-list">
         ${g ? '<button type="button" class="menu-item" data-same>بازی جدید با همین تیم‌ها</button>' : ''}
         ${g ? '<button type="button" class="menu-item" data-new>بازی جدید با تیم‌های جدید</button>' : ''}
+        ${g ? '<button type="button" class="menu-item" data-new-random>بازی جدید با قرعه‌کشی تیم‌ها</button>' : ''}
         ${g ? `<button type="button" class="menu-item" data-undo ${canUndo ? '' : 'disabled'}>برگرداندن آخرین دست</button>` : ''}
         <button type="button" class="menu-item" data-history>تاریخچه‌ی بازی‌ها</button>
         <button type="button" class="menu-item" data-backup>پشتیبان‌گیری و بازیابی</button>
@@ -1172,6 +1393,11 @@ function openMenu() {
     onMount(sheet) {
       sheet.querySelector('[data-same]')?.addEventListener('click', newGameSameTeams);
       sheet.querySelector('[data-new]')?.addEventListener('click', newGameNewTeams);
+      sheet.querySelector('[data-new-random]')?.addEventListener('click', async () => {
+        if (!state.currentGame) return;
+        await newGameNewTeams();
+        if (!state.currentGame) app.querySelector('[data-random]')?.click();
+      });
       sheet.querySelector('[data-undo]')?.addEventListener('click', undoLastHand);
       sheet.querySelector('[data-history]').addEventListener('click', openHistory);
       sheet.querySelector('[data-backup]').addEventListener('click', openBackup);
