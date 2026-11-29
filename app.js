@@ -947,6 +947,8 @@ function openBidModal() {
         };
         closeSheet();
         commit();
+        const already = p && p.bidder === draft.bidder && p.bidType === 'normal' && p.bid === EASTER_BID;
+        if (!already) maybeEasterEgg(g, g.pendingHand);
       });
       sheet.querySelector('[data-cancel-hand]')?.addEventListener('click', async () => {
         if (await confirmDialog({ title: 'این دست لغو شود؟', message: 'اعلام این دست پاک می‌شود.', okText: 'لغو دست', danger: true })) {
@@ -1371,6 +1373,129 @@ function openRandomTeams(onAccept) {
       paintCount();
     },
   });
+}
+
+/* ---------- انیمیشن «معین ۴۵» ---------- */
+
+const EASTER_NAME = 'معین';
+const EASTER_BID = 145;
+
+/** یکسان‌سازی اسم: ی/ک عربی، نیم‌فاصله و فاصله‌های اضافه. */
+function normName(s) {
+  return String(s || '')
+    .replace(/ي/g, 'ی')
+    .replace(/ك/g, 'ک')
+    .replace(/[‌‏‎]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function maybeEasterEgg(game, hand) {
+  if (!hand || hand.bidType !== 'normal' || hand.bid !== EASTER_BID) return;
+  const name = seatName(game, hand.bidder);
+  if (normName(name) !== EASTER_NAME) return;
+  playMoein45(name, teamOfSeat(hand.bidder));
+}
+
+/** صدای کوتاه ساخته‌شده با Web Audio: یک «بوم» و یک «دینگ» فلزی. */
+function easterSound() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const ctx = new AC();
+    const out = ctx.createGain();
+    out.gain.value = 0.55;
+    out.connect(ctx.destination);
+    const boom = (t, f0, f1, dur, vol) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(f0, t);
+      o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+      g.gain.setValueAtTime(vol, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      o.connect(g).connect(out);
+      o.start(t);
+      o.stop(t + dur);
+    };
+    const ding = (t, f, dur, vol) => {
+      [1, 2.76, 5.4].forEach((m, i) => {
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = 'triangle';
+        o.frequency.value = f * m;
+        g.gain.setValueAtTime(vol / (i + 1), t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + dur / (i + 1));
+        o.connect(g).connect(out);
+        o.start(t);
+        o.stop(t + dur);
+      });
+    };
+    const now = ctx.currentTime + 0.02;
+    boom(now + 0.12, 140, 38, 0.5, 0.9);
+    boom(now + 0.55, 180, 45, 0.6, 1);
+    ding(now + 0.56, 880, 1.2, 0.35);
+    setTimeout(() => ctx.close?.(), 2500);
+  } catch (e) {
+    /* بی‌صدا ادامه بده */
+  }
+}
+
+function playMoein45(name, team) {
+  document.querySelector('.egg')?.remove();
+  const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const el = document.createElement('div');
+  el.className = `egg t${team}${reduce ? ' calm' : ''}`;
+  el.setAttribute('role', 'alert');
+
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const suits = ['♠', '♥', '♣', '♦'];
+  let parts = '';
+  if (!reduce) {
+    for (let i = 0; i < 26; i++) {
+      const ang = rnd(0, Math.PI * 2);
+      const dist = rnd(140, 330);
+      const suit = suits[i % 4];
+      parts += `<span class="egg-card ${suit === '♥' || suit === '♦' ? 'red' : ''}" style="--x:${Math.cos(ang) * dist}px;--y:${
+        Math.sin(ang) * dist - 120
+      }px;--r:${rnd(-540, 540)}deg;--d:${rnd(0, 0.12)}s">${suit}</span>`;
+    }
+    for (let i = 0; i < 40; i++) {
+      const ang = rnd(0, Math.PI * 2);
+      const dist = rnd(80, 260);
+      parts += `<i class="egg-bit" style="--x:${Math.cos(ang) * dist}px;--y:${Math.sin(ang) * dist - 160}px;--r:${rnd(
+        -720,
+        720
+      )}deg;--d:${rnd(0, 0.15)}s;--h:${Math.round(rnd(38, 52))}"></i>`;
+    }
+  }
+
+  el.innerHTML = `
+    <div class="egg-rays"></div>
+    <div class="egg-ring r1"></div><div class="egg-ring r2"></div>
+    <div class="egg-burst">${parts}</div>
+    <div class="egg-stage">
+      <div class="egg-name">${esc(name)}</div>
+      <div class="egg-num">${fa(45)}</div>
+    </div>
+    <div class="egg-skip">برای بستن بزن</div>`;
+  document.body.appendChild(el);
+
+  if (!reduce) {
+    easterSound();
+    try {
+      navigator.vibrate?.([60, 340, 120]);
+    } catch (e) {
+      /* */
+    }
+  }
+  const close = () => {
+    if (!el.isConnected) return;
+    el.classList.add('out');
+    setTimeout(() => el.remove(), 350);
+  };
+  el.addEventListener('click', close);
+  setTimeout(close, reduce ? 2200 : 4200);
 }
 
 /* ---------- منو ---------- */

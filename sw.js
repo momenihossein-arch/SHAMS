@@ -1,5 +1,5 @@
 /* Service Worker شلم‌نویس — بعد از هر تغییر در فایل‌ها، عدد نسخه را بالا ببر. */
-const CACHE = 'shelem-v4';
+const CACHE = 'shelem-v5';
 
 const ASSETS = [
   './',
@@ -9,6 +9,7 @@ const ASSETS = [
   './manifest.webmanifest',
   './fonts/Vazirmatn-Regular.woff2',
   './fonts/Vazirmatn-Bold.woff2',
+  './fonts/Vazirmatn-Black.woff2',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
